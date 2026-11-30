@@ -30,6 +30,13 @@ const config = {
 
 const log = pino({ level: process.env.LOG_LEVEL || "info" });
 
+if (!/^\d{10,15}$/.test(config.waNumber)) {
+  const raw = process.env.WA_NUMBER;
+  log.fatal(
+    `WA_NUMBER tidak valid (terbaca: "${raw ?? ""}"). Isi nomor lengkap format 62..., contoh WA_NUMBER=6281234567890`,
+  );
+  process.exit(1);
+}
 if (config.token.length < 32) {
   log.fatal("BOT_TOKEN kosong atau kurang dari 32 karakter");
   process.exit(1);
@@ -163,10 +170,6 @@ async function start() {
   sock.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
     if (qr && !sock.authState.creds.registered && !pairingRequested) {
       pairingRequested = true;
-      if (!config.waNumber) {
-        log.fatal("Belum login. Isi WA_NUMBER (contoh 6281234567890) lalu jalankan ulang.");
-        process.exit(1);
-      }
       try {
         const code = await sock.requestPairingCode(config.waNumber);
         const minutes = Math.round(PAIRING_REFRESH_MS / 60000);
