@@ -11,6 +11,8 @@ import makeWASocket, {
   makeCacheableSignalKeyStore,
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
+import { readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import pino from "pino";
 import { parseCommand, parseCommandList } from "./command.js";
 import { buildMessage, botMessages, TEMPLATES } from "./template.js";
@@ -113,8 +115,32 @@ async function handleMessage(sock, msg) {
   }
 }
 
+// Kode pairing WhatsApp cepat kedaluwarsa; kalau belum dipakai, bikin kode baru otomatis.
+const PAIRING_REFRESH_MS = Number(process.env.PAIRING_REFRESH_SECONDS || 180) * 1000;
+
+/** Nomor yang tersimpan di sesi login (kalau ada). */
+function sessionNumber(creds) {
+  const id = creds?.me?.id;
+  return id ? jidDecode(id)?.user || null : null;
+}
+
+/** Hapus isi folder sesi supaya bisa pairing ulang dari nol. */
+async function clearSession(reason) {
+  log.warn(`${reason} -> sesi lama dihapus, minta kode pairing baru`);
+  const entries = await readdir(config.authDir).catch(() => []);
+  await Promise.all(entries.map((e) => rm(join(config.authDir, e), { recursive: true, force: true })));
+}
+
 async function start() {
-  const { state, saveCreds } = await useMultiFileAuthState(config.authDir);
+  let { state, saveCreds } = await useMultiFileAuthState(config.authDir);
+
+  // Ganti nomor di WA_NUMBER -> sesi nomor lama tidak dipakai lagi.
+  const saved = sessionNumber(state.creds);
+  if (config.waNumber && saved && saved !== config.waNumber) {
+    await clearSession(`Nomor di sesi (${maskPhone(saved)}) beda dengan WA_NUMBER (${maskPhone(config.waNumber)})`);
+    ({ state, saveCreds } = await useMultiFileAuthState(config.authDir));
+  }
+
   const version = await fetchLatestBaileysVersion()
     .then((v) => v.version)
     .catch(() => undefined);
@@ -129,6 +155,8 @@ async function start() {
   });
 
   let pairingRequested = false;
+  let refreshTimer = null;
+  let closed = false;
 
   sock.ev.on("creds.update", saveCreds);
 
@@ -141,21 +169,35 @@ async function start() {
       }
       try {
         const code = await sock.requestPairingCode(config.waNumber);
-        log.info(`KODE PAIRING: ${code}  -> WhatsApp > Perangkat tertaut > Tautkan dengan nomor telepon`);
+        const minutes = Math.round(PAIRING_REFRESH_MS / 60000);
+        log.info(`KODE PAIRING untuk ${maskPhone(config.waNumber)}: ${code}  -> WhatsApp > Perangkat tertaut > Tautkan dengan nomor telepon (kode baru otomatis tiap ${minutes} menit)`);
+        refreshTimer = setTimeout(() => {
+          if (!closed && !sock.authState.creds.registered) {
+            log.info("Kode pairing belum dipakai, bikin kode baru...");
+            sock.end(new Error("pairing-refresh"));
+          }
+        }, PAIRING_REFRESH_MS);
       } catch (err) {
-        log.error({ err: err.message }, "gagal minta kode pairing");
+        log.error({ err: err.message }, "gagal minta kode pairing, coba lagi dalam 10 detik");
+        setTimeout(() => !closed && sock.end(new Error("pairing-retry")), 10_000);
       }
     }
 
-    if (connection === "open") log.info("Bot WhatsApp tersambung");
+    if (connection === "open") {
+      clearTimeout(refreshTimer);
+      log.info("Bot WhatsApp tersambung");
+    }
 
     if (connection === "close") {
+      if (closed) return;
+      closed = true;
+      clearTimeout(refreshTimer);
       const status = lastDisconnect?.error?.output?.statusCode;
       if (status === DisconnectReason.loggedOut) {
-        log.fatal(`Sesi WhatsApp logout. Hapus folder ${config.authDir} lalu pairing ulang.`);
-        process.exit(1);
+        await clearSession("Sesi WhatsApp logout / pairing ditolak");
+      } else {
+        log.warn({ status }, "koneksi putus, sambung ulang dalam 5 detik");
       }
-      log.warn({ status }, "koneksi putus, sambung ulang dalam 5 detik");
       setTimeout(() => start().catch((e) => log.error({ err: e.message }, "gagal sambung ulang")), 5000);
     }
   });
