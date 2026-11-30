@@ -2,6 +2,8 @@
 
 Target: `https://afifoundputri.my.id`. Database sudah ada di VPS, menurut pengguna. Jangan mengganti `.env` VPS dengan `.env` laptop, menjalankan seed, atau mengimpor database laptop. GitHub hanya membawa kode/aset publik; data tamu, foto unggahan, ucapan, dan pengaturan tetap di PostgreSQL VPS.
 
+Catatan 2026-11-22: VPS aktual menjalankan aplikasi lewat systemd `undangan.service` (user `undangan`, port 3000), bukan PM2. Ganti perintah `pm2 stop/restart` di bawah dengan `systemctl stop/restart undangan`.
+
 Panduan ini belum dijalankan pada VPS. Pengguna mengonfirmasi folder `/opt/undangan/app`. Nama proses PM2, port, versi Ubuntu/Node, reverse proxy, serta isi skema VPS belum diperiksa. Ganti placeholder sebelum menjalankan perintah. Jalankan perintah satu per satu; berhenti jika gagal.
 
 ## 1. Periksa instalasi yang berjalan
@@ -89,6 +91,10 @@ Buka domain di browser: periksa data mempelai/tamu, login admin, foto galeri, RS
 ## Jika update gagal
 
 Jangan terus restart build yang gagal. Simpan pesan error, lalu kembalikan kode ke commit lama yang dicatat pada langkah 1, instal dependency dan build ulang sebelum menghidupkan proses. Kolom/tabel tambahan yang tidak dipakai kode lama umumnya dapat tetap ada; jangan melakukan schema push balik secara otomatis. Pemulihan database dari backup adalah langkah terpisah yang perlu menilai ucapan/data baru sejak backup.
+
+## Bot WhatsApp
+
+Bot `.undangan <nama>` ada di folder `wa-bot/` dan berjalan sebagai service terpisah `undangan-wa.service`. Lihat `wa-bot/README.md`. Endpoint yang dipakai bot (`/api/bot/guests`) hanya aktif bila `BOT_TOKEN` (≥32 karakter) diisi di `.env` aplikasi.
 
 ## Referensi resmi
 

@@ -1,0 +1,163 @@
+import makeWASocket, {
+  Browsers,
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  isJidBroadcast,
+  isJidGroup,
+  isJidNewsletter,
+  isJidStatusBroadcast,
+  isPnUser,
+  jidDecode,
+  makeCacheableSignalKeyStore,
+  useMultiFileAuthState,
+} from "@whiskeysockets/baileys";
+import pino from "pino";
+import { parseCommand } from "./command.js";
+import { buildMessage, MESSAGES } from "./template.js";
+import { createRateLimiter } from "./rate-limit.js";
+import { requestGuest } from "./api.js";
+
+const config = {
+  appUrl: process.env.APP_URL || "http://127.0.0.1:3000",
+  token: process.env.BOT_TOKEN || "",
+  waNumber: (process.env.WA_NUMBER || "").replace(/\D/g, ""),
+  authDir: process.env.AUTH_DIR || "/opt/undangan/wa-bot-auth",
+};
+
+const log = pino({ level: process.env.LOG_LEVEL || "info" });
+
+if (config.token.length < 32) {
+  log.fatal("BOT_TOKEN kosong atau kurang dari 32 karakter");
+  process.exit(1);
+}
+
+const limiter = createRateLimiter();
+
+// Cegah satu pesan diproses dua kali (misal saat reconnect).
+const seenIds = new Set();
+function seen(id) {
+  if (!id) return false;
+  if (seenIds.has(id)) return true;
+  seenIds.add(id);
+  if (seenIds.size > 2000) seenIds.delete(seenIds.values().next().value);
+  return false;
+}
+
+/** Ambil teks dari pesan, termasuk pesan sementara / sekali lihat. */
+function messageText(message) {
+  let m = message;
+  for (let i = 0; i < 3 && m; i++) {
+    const inner = m.ephemeralMessage?.message || m.viewOnceMessage?.message || m.viewOnceMessageV2?.message;
+    if (!inner) break;
+    m = inner;
+  }
+  return m?.conversation || m?.extendedTextMessage?.text || null;
+}
+
+/** Nomor HP (hanya angka) dari JID nomor telepon; null kalau WhatsApp cuma kasih LID. */
+function phoneFromKey(key) {
+  for (const jid of [key.remoteJid, key.remoteJidAlt]) {
+    if (jid && isPnUser(jid)) return jidDecode(jid)?.user || null;
+  }
+  return null;
+}
+
+function maskPhone(phone) {
+  return phone ? `${phone.slice(0, 4)}***${phone.slice(-2)}` : "lid";
+}
+
+async function handleMessage(sock, msg) {
+  const jid = msg.key.remoteJid;
+  if (!jid || !msg.message) return;
+  if (isJidGroup(jid) || isJidStatusBroadcast(jid) || isJidBroadcast(jid) || isJidNewsletter(jid)) return;
+
+  const cmd = parseCommand(messageText(msg.message));
+  if (!cmd) return;
+
+  const fromMe = Boolean(msg.key.fromMe);
+  const reply = (text) => sock.sendMessage(jid, { text }, fromMe ? undefined : { quoted: msg });
+
+  if (!fromMe) {
+    const verdict = limiter.check(jid);
+    if (verdict === "silent") return;
+    if (verdict === "limited") return reply(MESSAGES.limited);
+  }
+
+  if (cmd.error === "empty") return reply(MESSAGES.usage);
+  if (cmd.error === "too_long") return reply(MESSAGES.tooLong);
+  if (cmd.error) return reply(MESSAGES.invalid);
+
+  // fromMe: pemilik nomor mengetik di chat teman -> tamu = teman itu (remoteJid).
+  const phone = phoneFromKey(msg.key);
+  try {
+    const guest = await requestGuest({ appUrl: config.appUrl, token: config.token, name: cmd.name, phone });
+    await reply(buildMessage(guest.name, guest.link));
+    log.info({ chat: maskPhone(phone), fromMe, existing: guest.existing }, "undangan terkirim");
+  } catch (err) {
+    log.error({ chat: maskPhone(phone), err: err.message }, "gagal membuat undangan");
+    await reply(MESSAGES.failed).catch(() => {});
+  }
+}
+
+async function start() {
+  const { state, saveCreds } = await useMultiFileAuthState(config.authDir);
+  const version = await fetchLatestBaileysVersion()
+    .then((v) => v.version)
+    .catch(() => undefined);
+
+  const sock = makeWASocket({
+    ...(version ? { version } : {}),
+    auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, log.child({ level: "warn" })) },
+    logger: log.child({ module: "baileys", level: "warn" }),
+    browser: Browsers.ubuntu("Chrome"),
+    markOnlineOnConnect: false,
+    syncFullHistory: false,
+  });
+
+  let pairingRequested = false;
+
+  sock.ev.on("creds.update", saveCreds);
+
+  sock.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
+    if (qr && !sock.authState.creds.registered && !pairingRequested) {
+      pairingRequested = true;
+      if (!config.waNumber) {
+        log.fatal("Belum login. Isi WA_NUMBER (contoh 6281234567890) lalu jalankan ulang.");
+        process.exit(1);
+      }
+      try {
+        const code = await sock.requestPairingCode(config.waNumber);
+        log.info(`KODE PAIRING: ${code}  -> WhatsApp > Perangkat tertaut > Tautkan dengan nomor telepon`);
+      } catch (err) {
+        log.error({ err: err.message }, "gagal minta kode pairing");
+      }
+    }
+
+    if (connection === "open") log.info("Bot WhatsApp tersambung");
+
+    if (connection === "close") {
+      const status = lastDisconnect?.error?.output?.statusCode;
+      if (status === DisconnectReason.loggedOut) {
+        log.fatal(`Sesi WhatsApp logout. Hapus folder ${config.authDir} lalu pairing ulang.`);
+        process.exit(1);
+      }
+      log.warn({ status }, "koneksi putus, sambung ulang dalam 5 detik");
+      setTimeout(() => start().catch((e) => log.error({ err: e.message }, "gagal sambung ulang")), 5000);
+    }
+  });
+
+  sock.ev.on("messages.upsert", ({ messages, type }) => {
+    for (const msg of messages) {
+      // Pesan yang diketik dari HP pemilik kadang datang sebagai "append"; ambil hanya yang baru.
+      const sentAt = Number(msg.messageTimestamp || 0) * 1000;
+      const fresh = type === "notify" || (type === "append" && msg.key.fromMe && Date.now() - sentAt < 60_000);
+      if (!fresh || seen(msg.key.id)) continue;
+      handleMessage(sock, msg).catch((err) => log.error({ err: err.message }, "error memproses pesan"));
+    }
+  });
+}
+
+start().catch((err) => {
+  log.fatal({ err: err.message }, "bot gagal start");
+  process.exit(1);
+});

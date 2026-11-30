@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getInvitation } from "@/lib/invitation";
-import { guestSlug, slugify, randomSuffix } from "@/lib/slug";
+import { createGuest } from "@/lib/guests";
 import { isAdmin } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -38,23 +38,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message || "Data tidak valid" }, { status: 400 });
   }
 
-  // buat slug unik di dalam undangan ini
-  let slug = guestSlug(parsed.data.name);
-  for (let i = 0; i < 5; i++) {
-    const exists = await prisma.guest.findFirst({ where: { invitationId: inv.id, slug } });
-    if (!exists) break;
-    slug = `${slugify(parsed.data.name)}-${randomSuffix(6)}`;
-  }
-
-  const guest = await prisma.guest.create({
-    data: {
-      invitationId: inv.id,
-      name: parsed.data.name,
-      phone: parsed.data.phone || null,
-      note: parsed.data.note || null,
-      slug,
-    },
-  });
+  const guest = await createGuest(inv.id, parsed.data);
 
   return NextResponse.json({ ok: true, guest });
 }
