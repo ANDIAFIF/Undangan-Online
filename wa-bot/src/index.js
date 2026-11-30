@@ -12,8 +12,8 @@ import makeWASocket, {
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
-import { parseCommand } from "./command.js";
-import { buildMessage, MESSAGES } from "./template.js";
+import { parseCommand, parseCommandList } from "./command.js";
+import { buildMessage, botMessages, TEMPLATES } from "./template.js";
 import { createRateLimiter } from "./rate-limit.js";
 import { requestGuest } from "./api.js";
 
@@ -22,6 +22,8 @@ const config = {
   token: process.env.BOT_TOKEN || "",
   waNumber: (process.env.WA_NUMBER || "").replace(/\D/g, ""),
   authDir: process.env.AUTH_DIR || "/opt/undangan/wa-bot-auth",
+  commands: ["undangan"],
+  template: process.env.TEMPLATE || "utama",
 };
 
 const log = pino({ level: process.env.LOG_LEVEL || "info" });
@@ -30,6 +32,18 @@ if (config.token.length < 32) {
   log.fatal("BOT_TOKEN kosong atau kurang dari 32 karakter");
   process.exit(1);
 }
+try {
+  config.commands = parseCommandList(process.env.COMMAND);
+} catch (err) {
+  log.fatal(err.message);
+  process.exit(1);
+}
+if (!Object.hasOwn(TEMPLATES, config.template)) {
+  log.fatal(`TEMPLATE tidak dikenal: ${config.template} (pilihan: ${Object.keys(TEMPLATES).join(", ")})`);
+  process.exit(1);
+}
+const MESSAGES = botMessages(config.commands[0]);
+log.info({ commands: config.commands, template: config.template, appUrl: config.appUrl }, "konfigurasi bot");
 
 const limiter = createRateLimiter();
 
@@ -71,7 +85,7 @@ async function handleMessage(sock, msg) {
   if (!jid || !msg.message) return;
   if (isJidGroup(jid) || isJidStatusBroadcast(jid) || isJidBroadcast(jid) || isJidNewsletter(jid)) return;
 
-  const cmd = parseCommand(messageText(msg.message));
+  const cmd = parseCommand(messageText(msg.message), config.commands);
   if (!cmd) return;
 
   const fromMe = Boolean(msg.key.fromMe);
@@ -91,7 +105,7 @@ async function handleMessage(sock, msg) {
   const phone = phoneFromKey(msg.key);
   try {
     const guest = await requestGuest({ appUrl: config.appUrl, token: config.token, name: cmd.name, phone });
-    await reply(buildMessage(guest.name, guest.link));
+    await reply(buildMessage(guest.name, guest.link, config.template));
     log.info({ chat: maskPhone(phone), fromMe, existing: guest.existing }, "undangan terkirim");
   } catch (err) {
     log.error({ chat: maskPhone(phone), err: err.message }, "gagal membuat undangan");

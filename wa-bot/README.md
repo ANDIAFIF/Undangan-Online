@@ -27,6 +27,10 @@ WhatsApp ⇄ wa-bot (undangan-wa.service)
 | `APP_URL` | `http://127.0.0.1:3000` |
 | `WA_NUMBER` | Nomor WA format internasional tanpa `+`, contoh `6281234567890` (hanya untuk pairing pertama) |
 | `AUTH_DIR` | `/opt/undangan/wa-bot-auth` (sesi login WA, rahasia, jangan dibagikan) |
+| `COMMAND` | Opsional. Default `undangan`. Bisa beberapa, pisahkan koma: `undang,undangan` |
+| `TEMPLATE` | Opsional. `utama` (default, "Assalamualaikum ...") atau `formal` ("Kepada Yth. ...") |
+
+Bot untuk app2 (`.undang`, teks formal) punya salinan sendiri di branch `main`, folder `wa-bot/`.
 
 ## Perintah
 

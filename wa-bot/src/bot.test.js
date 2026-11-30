@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseCommand } from "./command.js";
+import { parseCommand, parseCommandList } from "./command.js";
 import { buildMessage } from "./template.js";
 import { createRateLimiter } from "./rate-limit.js";
 import { requestGuest } from "./api.js";
@@ -22,6 +22,27 @@ test("buildMessage memakai nama dan link", () => {
   assert.ok(text.startsWith("Assalamualaikum AFIF\n"));
   assert.ok(text.includes("\nhttps://contoh.id/x?to=afif-abcd\n"));
   assert.ok(text.endsWith("See you! 🤍"));
+});
+
+test("command bisa diganti dan punya alias", () => {
+  const cmds = parseCommandList("undang, .Undangan");
+  assert.deepEqual(cmds, ["undang", "undangan"]);
+  assert.deepEqual(parseCommand(".undang Bapak Andi", cmds), { name: "Bapak Andi" });
+  assert.deepEqual(parseCommand(".undangan Bapak Andi", cmds), { name: "Bapak Andi" });
+  // command hanya "undang": ".undangan" tidak ikut cocok, begitu juga sebaliknya
+  assert.equal(parseCommand(".undangan Andi", ["undang"]), null);
+  assert.equal(parseCommand(".undang Andi", ["undangan"]), null);
+  assert.deepEqual(parseCommandList(undefined), ["undangan"]);
+  assert.throws(() => parseCommandList("undang an"), /COMMAND/);
+});
+
+test("template formal", () => {
+  const lines = buildMessage("Bapak Andi", "https://u.id/x?to=a", "formal").split("\n");
+  assert.deepEqual(lines.slice(0, 4), ["Kepada Yth.", "Bapak/Ibu/Saudara/i", "Bapak Andi", "___________________"]);
+  assert.ok(lines.includes("https://u.id/x?to=a"));
+  assert.equal(lines.at(-2), "Terima Kasih");
+  assert.throws(() => buildMessage("a", "b", "nggakada"), /TEMPLATE/);
+  assert.equal(buildMessage("A", "L"), buildMessage("A", "L", "utama"));
 });
 
 test("rate limiter: 3 per 10 menit, peringatan cuma sekali", () => {
