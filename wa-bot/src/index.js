@@ -89,19 +89,47 @@ function maskPhone(phone) {
   return phone ? `${phone.slice(0, 4)}***${phone.slice(-2)}` : "lid";
 }
 
+// Balasan yang sudah dikirim disimpan sebentar: kalau HP penerima gagal membuka pesannya
+// ("Menunggu pesan ini"), WhatsApp minta kirim ulang lewat getMessage.
+const sentMessages = new Map();
+function rememberSent(sent) {
+  if (!sent?.key?.id || !sent.message) return;
+  sentMessages.set(sent.key.id, sent.message);
+  if (sentMessages.size > 1000) sentMessages.delete(sentMessages.keys().next().value);
+}
+
+// Pesan yang mirip command tapi formatnya salah, misal "undangan Budi" tanpa titik.
+const NEAR_MISS = /^\W{0,3}(undang|undangan)\b/i;
+
 async function handleMessage(sock, msg) {
   const jid = msg.key.remoteJid;
-  if (!jid || !msg.message) return;
+  if (!jid) return;
   if (isJidGroup(jid) || isJidStatusBroadcast(jid) || isJidBroadcast(jid) || isJidNewsletter(jid)) return;
+  if (!msg.message) {
+    // Pesan teman yang gagal didekripsi tiba tanpa isi; WhatsApp akan mengirim ulang otomatis.
+    if (msg.messageStubType) {
+      log.warn({ chat: maskPhone(phoneFromKey(msg.key)), stub: msg.messageStubParameters?.[0] }, "pesan masuk gagal dibuka (menunggu kirim ulang)");
+    }
+    return;
+  }
 
-  const cmd = parseCommand(messageText(msg.message), config.commands);
-  if (!cmd) return;
+  const text = messageText(msg.message);
+  const cmd = parseCommand(text, config.commands);
+  if (!cmd) {
+    if (text && NEAR_MISS.test(text)) log.info({ chat: maskPhone(phoneFromKey(msg.key)) }, "pesan mirip command tapi formatnya salah (diabaikan)");
+    return;
+  }
 
   const fromMe = Boolean(msg.key.fromMe);
-  const reply = (text) => sock.sendMessage(jid, { text }, fromMe ? undefined : { quoted: msg });
+  const reply = async (text) => {
+    const sent = await sock.sendMessage(jid, { text }, fromMe ? undefined : { quoted: msg });
+    rememberSent(sent);
+    return sent;
+  };
 
   if (!fromMe) {
     const verdict = limiter.check(jid);
+    if (verdict !== "ok") log.info({ chat: maskPhone(phoneFromKey(msg.key)), verdict }, "kena batas command");
     if (verdict === "silent") return;
     if (verdict === "limited") return reply(MESSAGES.limited);
   }
@@ -159,6 +187,7 @@ async function start() {
     browser: Browsers.ubuntu("Chrome"),
     markOnlineOnConnect: false,
     syncFullHistory: false,
+    getMessage: async (key) => sentMessages.get(key.id),
   });
 
   let pairingRequested = false;

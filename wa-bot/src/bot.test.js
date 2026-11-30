@@ -15,6 +15,10 @@ test("parseCommand mengenali .undangan <nama>", () => {
   assert.equal(parseCommand("halo .undangan Afif"), null);
   assert.equal(parseCommand(".undangannya Afif"), null);
   assert.equal(parseCommand(null), null);
+  // ketikan dari HP teman: spasi setelah titik, karakter tak terlihat, spasi non-breaking
+  assert.deepEqual(parseCommand(". undangan Budi"), { name: "Budi" });
+  assert.deepEqual(parseCommand("‎.undangan Budi"), { name: "Budi" });
+  assert.equal(parseCommand("undangan Budi"), null);
 });
 
 test("buildMessage memakai nama dan link", () => {

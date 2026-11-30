@@ -21,8 +21,11 @@ export function parseCommandList(value, fallback = "undangan") {
  */
 export function parseCommand(text, commands = ["undangan"]) {
   if (typeof text !== "string") return null;
+  // Karakter tak terlihat (dari copy-paste / keyboard HP) dibuang dulu.
+  const clean = text.replace(/[​-‏‪-‮⁠﻿]/g, "");
   const names = commands.map((c) => c.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")).join("|");
-  const match = new RegExp(`^\\s*\\.(?:${names})(?:\\s+([\\s\\S]*))?$`, "i").exec(text);
+  // Titik boleh diikuti spasi (". undangan"), keyboard HP sering menambah spasi otomatis.
+  const match = new RegExp(`^\\s*[.\\u3002\\uFF0E]\\s*(?:${names})(?:\\s+([\\s\\S]*))?$`, "i").exec(clean);
   if (!match) return null;
 
   const name = (match[1] || "").replace(/\s+/g, " ").trim();
