@@ -151,6 +151,8 @@ async function handleMessage(sock, msg) {
   }
 }
 
+const APPEND_MAX_AGE_MS = 5 * 60 * 1000;
+
 // Kode pairing WhatsApp cepat kedaluwarsa; kalau belum dipakai, bikin kode baru otomatis.
 const PAIRING_REFRESH_MS = Number(process.env.PAIRING_REFRESH_SECONDS || 180) * 1000;
 
@@ -210,6 +212,28 @@ async function start() {
     getMessage: async (key) => sentMessages.get(key.id),
   });
 
+  // Baileys cuma minta 1 batch (100) antrean offline. Nomor ramai (banyak grup) punya
+  // antrean lebih panjang, dan pesan baru tertahan di belakangnya -> bot terlihat "tuli".
+  // Minta batch berikutnya sampai WhatsApp bilang antrean habis.
+  let offlineDone = false;
+  let offlineTimer = null;
+  sock.ws.on("CB:ib,,offline", (node) => {
+    offlineDone = true;
+    clearInterval(offlineTimer);
+    const count = node?.content?.find?.((c) => c.tag === "offline")?.attrs?.count;
+    log.info(`Antrean pesan offline selesai (${count ?? "?"} item), siap menerima command`);
+  });
+  function pumpOffline() {
+    if (offlineDone || offlineTimer) return;
+    let tries = 0;
+    offlineTimer = setInterval(() => {
+      if (offlineDone || closed || ++tries > 60) return clearInterval(offlineTimer);
+      sock
+        .sendNode({ tag: "ib", attrs: {}, content: [{ tag: "offline_batch", attrs: { count: "100" } }] })
+        .catch(() => {});
+    }, 5000);
+  }
+
   let pairingRequested = false;
   let refreshTimer = null;
   let closed = false;
@@ -238,12 +262,14 @@ async function start() {
     if (connection === "open") {
       clearTimeout(refreshTimer);
       log.info("Bot WhatsApp tersambung");
+      pumpOffline();
     }
 
     if (connection === "close") {
       if (closed) return;
       closed = true;
       clearTimeout(refreshTimer);
+      clearInterval(offlineTimer);
       const status = lastDisconnect?.error?.output?.statusCode;
       if (status === DisconnectReason.loggedOut) {
         await clearSession("Sesi WhatsApp logout / pairing ditolak");
@@ -256,9 +282,10 @@ async function start() {
 
   sock.ev.on("messages.upsert", ({ messages, type }) => {
     for (const msg of messages) {
-      // Pesan yang diketik dari HP pemilik kadang datang sebagai "append"; ambil hanya yang baru.
+      // Pesan yang masuk saat bot baru nyambung / antrean offline datang sebagai "append".
+      // Ambil yang masih baru (5 menit terakhir), dari siapa pun; pesan lama hasil sinkron diabaikan.
       const sentAt = Number(msg.messageTimestamp || 0) * 1000;
-      const fresh = type === "notify" || (type === "append" && msg.key.fromMe && Date.now() - sentAt < 60_000);
+      const fresh = type === "notify" || (type === "append" && Date.now() - sentAt < APPEND_MAX_AGE_MS);
       const jid = msg.key.remoteJid || "";
       if (!isJidGroup(jid) && !isJidStatusBroadcast(jid) && !isJidNewsletter(jid)) {
         // Jejak pesan pribadi (tanpa isi pesan) untuk melacak kenapa bot tidak membalas.
