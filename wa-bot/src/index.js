@@ -2,6 +2,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   isJidBroadcast,
   isJidGroup,
   isJidNewsletter,
@@ -166,6 +167,27 @@ async function clearSession(reason) {
   await Promise.all(entries.map((e) => rm(join(config.authDir, e), { recursive: true, force: true })));
 }
 
+/**
+ * Versi WhatsApp Web yang dipakai saat login. Versi bawaan Baileys cepat basi dan
+ * ditolak WhatsApp dengan status 405, jadi ambil versi terbaru langsung dari web.whatsapp.com.
+ * Bisa dipaksa lewat env WA_VERSION, contoh WA_VERSION=2.3000.1056653580
+ */
+async function waVersion() {
+  const forced = (process.env.WA_VERSION || "").split(".").map(Number);
+  if (forced.length === 3 && forced.every(Number.isInteger)) return forced;
+  for (const fetchVersion of [fetchLatestWaWebVersion, fetchLatestBaileysVersion]) {
+    try {
+      const { version, isLatest } = await fetchVersion();
+      if (isLatest) {
+        log.info(`Versi WhatsApp Web ${version.join(".")}`);
+        return version;
+      }
+    } catch {}
+  }
+  log.warn("Gagal ambil versi WhatsApp Web terbaru, pakai versi bawaan Baileys");
+  return undefined;
+}
+
 async function start() {
   let { state, saveCreds } = await useMultiFileAuthState(config.authDir);
 
@@ -176,9 +198,7 @@ async function start() {
     ({ state, saveCreds } = await useMultiFileAuthState(config.authDir));
   }
 
-  const version = await fetchLatestBaileysVersion()
-    .then((v) => v.version)
-    .catch(() => undefined);
+  const version = await waVersion();
 
   const sock = makeWASocket({
     ...(version ? { version } : {}),
