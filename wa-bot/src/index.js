@@ -259,6 +259,21 @@ async function start() {
       // Pesan yang diketik dari HP pemilik kadang datang sebagai "append"; ambil hanya yang baru.
       const sentAt = Number(msg.messageTimestamp || 0) * 1000;
       const fresh = type === "notify" || (type === "append" && msg.key.fromMe && Date.now() - sentAt < 60_000);
+      const jid = msg.key.remoteJid || "";
+      if (!isJidGroup(jid) && !isJidStatusBroadcast(jid) && !isJidNewsletter(jid)) {
+        // Jejak pesan pribadi (tanpa isi pesan) untuk melacak kenapa bot tidak membalas.
+        const text = msg.message ? messageText(msg.message) : null;
+        log.info(
+          {
+            type,
+            fresh,
+            fromMe: Boolean(msg.key.fromMe),
+            chat: jid.split("@")[1] || "?",
+            isi: msg.message ? (text == null ? "bukan-teks" : text.trim().startsWith(".") ? "diawali-titik" : "teks-biasa") : `kosong(stub ${msg.messageStubType ?? "-"})`,
+          },
+          "pesan pribadi masuk",
+        );
+      }
       if (!fresh || seen(msg.key.id)) continue;
       handleMessage(sock, msg).catch((err) => log.error({ err: err.message }, "error memproses pesan"));
     }
