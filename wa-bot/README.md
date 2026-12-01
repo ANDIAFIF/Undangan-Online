@@ -4,7 +4,7 @@ Bot untuk website app2 (`https://undangan.afifoundputri.my.id`, branch `main`, V
 
 - Pemilik nomor juga bisa mengetik `.undang Budi` di chat teman. Balasan undangan dikirim ke chat itu.
 - Grup, status, dan saluran diabaikan.
-- Orang lain dibatasi 3 command per 10 menit dan 15 per hari. Pemilik nomor tidak dibatasi.
+- Tidak ada batas jumlah command (isi `RATE_LIMIT=on` di env kalau mau dibatasi 3 per 10 menit dan 15 per hari).
 - Kirim ulang nama yang sama dari nomor yang sama akan memakai link lama, tidak membuat tamu dobel.
 - Kata-kata balasan ada di `src/template.js` (template `formal`).
 

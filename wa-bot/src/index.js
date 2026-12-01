@@ -27,6 +27,8 @@ const config = {
   authDir: process.env.AUTH_DIR || "/opt/undangan/wa-bot2-auth",
   commands: ["undangan"],
   template: process.env.TEMPLATE || "formal",
+  // app2: tanpa batas command. Isi RATE_LIMIT=on kalau suatu saat mau dibatasi lagi.
+  rateLimit: process.env.RATE_LIMIT === "on",
 };
 
 const log = pino({ level: process.env.LOG_LEVEL || "info" });
@@ -53,7 +55,7 @@ if (!Object.hasOwn(TEMPLATES, config.template)) {
   process.exit(1);
 }
 const MESSAGES = botMessages(config.commands[0]);
-log.info({ commands: config.commands, template: config.template, appUrl: config.appUrl }, "konfigurasi bot");
+log.info({ commands: config.commands, template: config.template, appUrl: config.appUrl, rateLimit: config.rateLimit }, "konfigurasi bot");
 
 const limiter = createRateLimiter();
 
@@ -128,7 +130,7 @@ async function handleMessage(sock, msg) {
     return sent;
   };
 
-  if (!fromMe) {
+  if (!fromMe && config.rateLimit) {
     const verdict = limiter.check(jid);
     if (verdict !== "ok") log.info({ chat: maskPhone(phoneFromKey(msg.key)), verdict }, "kena batas command");
     if (verdict === "silent") return;
